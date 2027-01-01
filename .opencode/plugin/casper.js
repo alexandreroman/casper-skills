@@ -51,6 +51,9 @@ function casperSubcommands(input) {
   return [...command.matchAll(CASPER_CALL)].map((m) => m[1])
 }
 
+// A command by which the agent states the workspace's state itself.
+const STATUS_SET = /(?:^|[;&|({\n])\s*casper\s+status\s+set\b/
+
 // How long one `casper` call may hold up the ones queued behind it. The call
 // itself is never killed; the queue just stops waiting for it.
 const RUN_TIMEOUT_MS = 2000
@@ -240,17 +243,20 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
   // as long as the session does. A permission asked while it stands still
   // reports blocked, but the agent's own message is the only notification.
   let notified = null
-  // The forms waiting on the user, id to kind. While one is open the agent is
-  // blocked, whatever else runs next to it.
-  const forms = new Map()
+  // The dialogs waiting on the user, permissions and forms, id to kind. While
+  // one is open the agent is blocked, whatever else runs next to it.
+  const dialogs = new Map()
 
-  // Counts the agent's own `casper status` calls. A `working` still queued
+  // Counts the agent's own `casper status set` calls. A `working` still queued
   // when one starts is stale: run late, it would land over the agent's state.
   let agentReports = 0
+  // The message, i.e. the step, that made the last of them. The other calls of
+  // that step run next to it, not after it.
+  let reportStep = null
 
   const run = (args, wanted) => { if (inWorkspace()) runner(args, wanted) }
   const reportWorking = () => {
-    if (forms.size > 0) return
+    if (dialogs.size > 0) return
     const before = agentReports
     run(["status", "set", "working"], () => agentReports === before)
   }
@@ -265,6 +271,7 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
   // Every write made before has landed by then, or the reads could answer
   // what the workspace showed before this turn.
   const endTurn = async () => {
+    dialogs.clear()
     await settled()
     const answer = await query(["status", "get"])
     const state = answer && typeof answer === "object" ? answer.status ?? null : null
@@ -272,7 +279,6 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
     const barUp = Boolean(bar && typeof bar === "object" && bar.progress != null)
     for (const args of turnEndActions(todos, state, barUp)) run(args)
     notified = null
-    forms.clear()
   }
 
   // Advance `notified` for one tool call, as hooks/lib/notified.py's
@@ -328,7 +334,7 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
     busy = false
     todos = []
     notified = null
-    forms.clear()
+    dialogs.clear()
   }
 
   return {
@@ -400,7 +406,7 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
           // event from writing over it.
           busy = false
           notified = null
-          forms.clear()
+          dialogs.clear()
           run(["status", "set", "error"])
           return
 
@@ -416,12 +422,18 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
         // runs, so the `working` written for a `casper status set blocked`,
         // or for the `casper notify` next to it, could land after it
         // (measured on opencode 2.7.0) and hide the wait. So could the ones
-        // queued for other calls of the same step, which reportWorking drops.
+        // of the other calls in the same step: the ones still queued are
+        // dropped, and none is written once the agent has reported.
         case "session.tool.called": {
           busy = true
           const subcommands = casperSubcommands(data.input)
-          if (subcommands.length === 0) reportWorking()
-          if (subcommands.includes("status")) agentReports++
+          const step = data.assistantMessageID ?? null
+          if (subcommands.length === 0) {
+            if (step === null || step !== reportStep) reportWorking()
+          } else if (STATUS_SET.test(data.input.command)) {
+            agentReports++
+            reportStep = step
+          }
           observeTool(subcommands)
           return
         }
@@ -436,6 +448,7 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
 
         // opencode names the permission by its action ("shell", "edit", …).
         case "permission.asked": {
+          if (data.id) dialogs.set(data.id, "permission")
           run(["status", "set", "blocked"])
           if (notified) return
           const action = typeof data.action === "string" ? data.action : "an action"
@@ -449,6 +462,7 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
         // to do instead, which is still `blocked`. Turn end never writes over
         // that.
         case "permission.replied":
+          dialogs.delete(data.requestID)
           if (data.reply === "once" || data.reply === "always") reportWorking()
           return
 
@@ -456,21 +470,22 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
         // The counterpart of hooks/blocked.py's elicitation_dialog, and worded
         // like it.
         case "form.created":
-          forms.set(data.form?.id, data.form?.metadata?.kind)
+          dialogs.set(data.form?.id, data.form?.metadata?.kind)
           run(["status", "set", "blocked"])
           if (!notified) run(["notify", "--message=The agent needs additional input"])
           return
 
         case "form.replied":
-          forms.delete(data.id)
+          dialogs.delete(data.id)
           reportWorking()
           return
 
         // Dismissing a question interrupts the turn, like rejecting a
         // permission: still `blocked`. Any other form only fails its call.
         case "form.cancelled": {
-          const kind = forms.get(data.id)
-          forms.delete(data.id)
+          if (!dialogs.has(data.id)) return
+          const kind = dialogs.get(data.id)
+          dialogs.delete(data.id)
           if (kind !== "question") reportWorking()
           return
         }

@@ -350,6 +350,37 @@ describe("session.tool.called", () => {
     assert.deepEqual(calls, READS)
   })
 
+  test("a call in the same step as the agent's blocked does not report over it", async () => {
+    const h = await build()
+    await h.handle(ev("session.created", { sessionID: "root" }))
+    const tool = (assistantMessageID, input) =>
+      h.handle(ev("session.tool.called", { sessionID: "root", assistantMessageID, input }))
+    await tool("msg_1", { command: "casper status set blocked" })
+    calls.length = 0
+    await tool("msg_1", { path: "greet.py" })
+    assert.deepEqual(calls, [])
+    await tool("msg_2", { path: "greet.py" })
+    assert.deepEqual(calls, [["status", "set", "working"]])
+    // Reading the state is not reporting one.
+    await tool("msg_3", { command: "casper status get" })
+    calls.length = 0
+    await tool("msg_3", { path: "greet.py" })
+    assert.deepEqual(calls, [["status", "set", "working"]])
+  })
+
+  test("with two permissions open, only the last approval reports working", async () => {
+    const h = await build()
+    await h.handle(ev("session.created", { sessionID: "root" }))
+    await h.handle(ev("permission.asked", { id: "per_1", sessionID: "root", action: "shell" }))
+    await h.handle(ev("permission.asked", { id: "per_2", sessionID: "root", action: "shell" }))
+    calls.length = 0
+    await h.handle(ev("session.tool.called", { sessionID: "root", input: { path: "greet.py" } }))
+    await h.handle(ev("permission.replied", { sessionID: "root", requestID: "per_1", reply: "once" }))
+    assert.deepEqual(calls, [])
+    await h.handle(ev("permission.replied", { sessionID: "root", requestID: "per_2", reply: "once" }))
+    assert.deepEqual(calls, [["status", "set", "working"]])
+  })
+
   test("the turn after a blocked one reports working, and so does the next real call", async () => {
     const h = await build()
     await h.handle(ev("session.created", { sessionID: "root" }))
@@ -470,6 +501,15 @@ describe("forms", () => {
     calls.length = 0
     await h.handle(cancelled())
     assert.deepEqual(calls, [["status", "set", "working"]])
+  })
+
+  test("a form cancelled after its turn ended reports nothing", async () => {
+    const h = await started()
+    await h.handle(created("frm_1", "root", "websearch.provider"))
+    await h.handle(ev("session.execution.interrupted", { sessionID: "root", reason: "user" }))
+    calls.length = 0
+    await h.handle(cancelled())
+    assert.deepEqual(calls, [])
   })
 
   test("a form whose end was never seen does not outlive its turn", async () => {
