@@ -68,7 +68,8 @@ grep -q "^## Offer to merge and close when the work is done\$" "$FILE" \
   || fail "the merge-and-close offer must be inline, not only in references/workspace.md"
 rule="$(sed -n '/^## Offer to merge and close when the work is done$/,/^## /p' "$FILE")"
 echo "$rule" | grep -q "in place of any plain" || fail "the offer must replace a plain merge"
-echo "$rule" | grep -q "only an offer until the user picks it" || fail "the entry skill must say nothing happens before the user picks the offer"
+echo "$rule" | grep -q 'notify, set `blocked`' || fail "the offer must be reported as a blocked state"
+echo "$rule" | tr '\n' ' ' | grep -q "only an offer until the user picks it" || fail "the entry skill must say nothing happens before the user picks the offer"
 echo "$rule" | grep -q "references/workspace.md" || fail "the offer must route to references/workspace.md"
 
 # The guard rule, likewise: every command below it depends on it.

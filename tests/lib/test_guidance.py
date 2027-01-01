@@ -35,6 +35,8 @@ class TestGuidance(unittest.TestCase):
         # its limits: an offer only, and never in the primary workspace.
         text = " ".join(TEXT.split())
         self.assertIn('"merge and close the workspace"', text)
+        # Codex once made it as a passing remark and ended the turn on `done`.
+        self.assertIn("a question, not a passing remark, so notify me and set `blocked`", text)
         self.assertIn('replaces any plain "merge into main"', text)
         self.assertIn("Do nothing until I pick it", text)
         self.assertIn("references/workspace.md", text)

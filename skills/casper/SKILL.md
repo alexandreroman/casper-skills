@@ -50,10 +50,10 @@ what it shows. Anything else is history ("I launched X"), not state.
 
 ## Offer to merge and close when the work is done
 
-End finished work in a worktree workspace by offering to "merge and close the
-workspace", in place of any plain "merge into main", a generic finishing
-skill's included. It is only an offer until the user picks it. When not to
-offer, and what the choice starts, are in `references/workspace.md`: read it.
+End finished work in a worktree workspace by asking whether to "merge and close
+the workspace" (notify, set `blocked`), in place of any plain "merge into main",
+a generic finishing skill's included. It is only an offer until the user picks
+it. When not to offer, and what follows: read `references/workspace.md`.
 
 ## Progress tracking
 

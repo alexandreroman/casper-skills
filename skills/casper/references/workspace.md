@@ -365,9 +365,9 @@ Offer it only when all of these hold:
   ("commit, merge and close the workspace"), so the choice covers it too.
 
 Name the workspace's branch and the origin branch in the offer, and say that
-the workspace, with its worktree and branch, is deleted after the merge. It
-ends your turn on a question, so it is a blocked state: notify and set
-`blocked` as for any other.
+the workspace, with its worktree and branch, is deleted after the merge. Ask
+it as a question, not as a closing remark ("I can merge it if you'd like"): it
+is a blocked state, so notify and set `blocked` as for any other.
 
 **An offer is not a go-ahead.** Merge and delete nothing until the user picks
 it. Once they do, that choice is the explicit confirmation the procedure below
