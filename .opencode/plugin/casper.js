@@ -63,6 +63,9 @@ const RUN_TIMEOUT_MS = 2000
  * leaving the sidebar idle while the agent worked. `settled()` resolves once
  * every call made so far has finished or timed out. Every failure is
  * swallowed.
+ *
+ * `wanted`, when given, is asked as the call's turn comes, and a call no
+ * longer wanted is dropped.
  */
 export function serialRunner(spawnCasper, timeoutMs = RUN_TIMEOUT_MS) {
   let tail = Promise.resolve()
@@ -82,7 +85,9 @@ export function serialRunner(spawnCasper, timeoutMs = RUN_TIMEOUT_MS) {
     }
   })
   return {
-    run(args) { tail = tail.then(() => runOne(args)) },
+    run(args, wanted) {
+      tail = tail.then(() => (!wanted || wanted() ? runOne(args) : undefined))
+    },
     settled() { return tail },
   }
 }
@@ -235,8 +240,20 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
   // as long as the session does. A permission asked while it stands still
   // reports blocked, but the agent's own message is the only notification.
   let notified = null
+  // The forms waiting on the user, id to kind. While one is open the agent is
+  // blocked, whatever else runs next to it.
+  const forms = new Map()
 
-  const run = (args) => { if (inWorkspace()) runner(args) }
+  // Counts the agent's own `casper status` calls. A `working` still queued
+  // when one starts is stale: run late, it would land over the agent's state.
+  let agentReports = 0
+
+  const run = (args, wanted) => { if (inWorkspace()) runner(args, wanted) }
+  const reportWorking = () => {
+    if (forms.size > 0) return
+    const before = agentReports
+    run(["status", "set", "working"], () => agentReports === before)
+  }
   const query = async (args) => (inWorkspace() ? querier(args) : null)
 
   // Read the workspace back before reporting anything about it. The todo list
@@ -255,6 +272,7 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
     const barUp = Boolean(bar && typeof bar === "object" && bar.progress != null)
     for (const args of turnEndActions(todos, state, barUp)) run(args)
     notified = null
+    forms.clear()
   }
 
   // Advance `notified` for one tool call, as hooks/lib/notified.py's
@@ -262,8 +280,7 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
   // leaves it alone. As on the other agents, a call starts before its
   // permission is asked, so the dialog the agent announced lands while the
   // marker is "attached".
-  const observeTool = (args) => {
-    const subcommands = casperSubcommands(args)
+  const observeTool = (subcommands) => {
     if (subcommands.includes("notify")) notified = "armed"
     else if (subcommands.length > 0) return
     else notified = notified === "armed" ? "attached" : null
@@ -311,13 +328,15 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
     busy = false
     todos = []
     notified = null
+    forms.clear()
   }
 
   return {
     async handle(event) {
       const type = event?.type
       const data = event?.data ?? {}
-      const sessionID = data.sessionID ?? null
+      // form.created is the one event that nests its session.
+      const sessionID = data.sessionID ?? data.form?.sessionID ?? null
 
       if (type === "session.created") {
         const child = Boolean(data.parentID)
@@ -381,20 +400,31 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
           // event from writing over it.
           busy = false
           notified = null
+          forms.clear()
           run(["status", "set", "error"])
           return
 
         // Fires as a tool call starts, before any permission it needs is
         // asked (measured on opencode 2.3.0), just like Claude Code and
-        // Codex's PreToolUse. Unconditionally reassert "working" here,
-        // exactly like that hook does with no dedup of its own, and set
-        // `busy` again so the turn end fires exactly one `done`. The
-        // `blocked` a permission reports is lifted by permission.replied.
-        case "session.tool.called":
+        // Codex's PreToolUse. Reassert "working" here, like that hook does
+        // with no dedup of its own, and set `busy` again so the turn end
+        // fires exactly one `done`. The `blocked` a permission reports is
+        // lifted by permission.replied.
+        //
+        // Unlike that hook, skip a call that runs `casper`. The hook finishes
+        // before its tool starts; this event arrives while the call already
+        // runs, so the `working` written for a `casper status set blocked`,
+        // or for the `casper notify` next to it, could land after it
+        // (measured on opencode 2.7.0) and hide the wait. So could the ones
+        // queued for other calls of the same step, which reportWorking drops.
+        case "session.tool.called": {
           busy = true
-          run(["status", "set", "working"])
-          observeTool(data.input)
+          const subcommands = casperSubcommands(data.input)
+          if (subcommands.length === 0) reportWorking()
+          if (subcommands.includes("status")) agentReports++
+          observeTool(subcommands)
           return
+        }
 
         // opencode has no todo event: the todo tool's result carries the
         // whole list, so there is no state to keep and no lock to hold.
@@ -419,10 +449,31 @@ export function createHandlers({ lookup, lookupTimeoutMs = 2000 } = {}) {
         // to do instead, which is still `blocked`. Turn end never writes over
         // that.
         case "permission.replied":
-          if (data.reply === "once" || data.reply === "always") {
-            run(["status", "set", "working"])
-          }
+          if (data.reply === "once" || data.reply === "always") reportWorking()
           return
+
+        // The `question` tool, or anything else asking for input mid-turn.
+        // The counterpart of hooks/blocked.py's elicitation_dialog, and worded
+        // like it.
+        case "form.created":
+          forms.set(data.form?.id, data.form?.metadata?.kind)
+          run(["status", "set", "blocked"])
+          if (!notified) run(["notify", "--message=The agent needs additional input"])
+          return
+
+        case "form.replied":
+          forms.delete(data.id)
+          reportWorking()
+          return
+
+        // Dismissing a question interrupts the turn, like rejecting a
+        // permission: still `blocked`. Any other form only fails its call.
+        case "form.cancelled": {
+          const kind = forms.get(data.id)
+          forms.delete(data.id)
+          if (kind !== "question") reportWorking()
+          return
+        }
       }
     },
   }

@@ -333,6 +333,38 @@ describe("session.tool.called", () => {
     })
   })
 
+  // The runner and the agent's shell are two processes: a `working` written for
+  // the very call that runs `casper status set blocked`, or for one running
+  // next to it, landed after it in real opencode 2.7.0 sessions.
+  test("a call that runs casper does not report working", async () => {
+    const h = await build()
+    await h.handle(ev("session.created", { sessionID: "root" }))
+    await h.handle(ev("session.execution.started", { sessionID: "root" }))
+    calls.length = 0
+    for (const command of ['casper notify --message="x"', "casper status set blocked"]) {
+      await h.handle(ev("session.tool.called", { sessionID: "root", input: { command } }))
+    }
+    assert.deepEqual(calls, [])
+    answers.status = "blocked"
+    await h.handle(ev("session.execution.succeeded", { sessionID: "root" }))
+    assert.deepEqual(calls, READS)
+  })
+
+  test("the turn after a blocked one reports working, and so does the next real call", async () => {
+    const h = await build()
+    await h.handle(ev("session.created", { sessionID: "root" }))
+    await h.handle(ev("session.execution.started", { sessionID: "root" }))
+    await h.handle(ev("session.tool.called", { sessionID: "root", input: { command: "casper status set blocked" } }))
+    calls.length = 0
+    await h.handle(ev("session.tool.called", { sessionID: "root", input: { path: "greet.py" } }))
+    assert.deepEqual(calls, [["status", "set", "working"]])
+    answers.status = "blocked"
+    await h.handle(ev("session.execution.succeeded", { sessionID: "root" }))
+    calls.length = 0
+    await h.handle(ev("session.execution.started", { sessionID: "root" }))
+    assert.deepEqual(calls, [["status", "set", "working"]])
+  })
+
   test("on a child session it is ignored", async () => {
     const h = await build()
     await h.handle(ev("session.created", { sessionID: "root" }))
@@ -352,6 +384,108 @@ describe("session.tool.called", () => {
     } finally {
       process.env.CASPER_WORKSPACE_ID = "test-ws"
     }
+  })
+})
+
+// opencode's `question` tool opens a form, and so does anything else that asks
+// the user for input mid-turn. Shapes are the ones opencode 2.7.0 sent in real
+// sessions: form.created nests the session under `form`, the others do not.
+describe("forms", () => {
+  const created = (id = "frm_1", sessionID = "root", kind = "question") => ev("form.created", { form: {
+    id, sessionID, title: "Questions",
+    metadata: { kind, tool: { messageID: "msg_1", id: "question_3" } },
+    fields: [{ key: "q0", title: "wording", type: "string", custom: true }],
+  } })
+  const replied = (id = "frm_1") =>
+    ev("form.replied", { id, sessionID: "root", answer: { q0: "Goodbye" } })
+  const cancelled = (id = "frm_1") => ev("form.cancelled", { id, sessionID: "root" })
+  const tool = (input) => ev("session.tool.called", { sessionID: "root", input })
+  const started = async () => {
+    const h = await build()
+    await h.handle(ev("session.created", { sessionID: "root" }))
+    await h.handle(ev("session.execution.started", { sessionID: "root" }))
+    calls.length = 0
+    return h
+  }
+
+  test("an open question reports blocked and notifies, its answer reports working", async () => {
+    const h = await started()
+    await h.handle(tool({ questions: [] }))
+    await h.handle(created())
+    assert.deepEqual(calls, [
+      ["status", "set", "working"],
+      ["status", "set", "blocked"],
+      ["notify", "--message=The agent needs additional input"]])
+    calls.length = 0
+    await h.handle(replied())
+    assert.deepEqual(calls, [["status", "set", "working"]])
+  })
+
+  test("a question the agent announced does not notify again", async () => {
+    const h = await started()
+    await h.handle(tool({ command: 'casper notify --message="x" && casper status set blocked' }))
+    await h.handle(tool({ questions: [] }))
+    calls.length = 0
+    await h.handle(created())
+    assert.deepEqual(calls, [["status", "set", "blocked"]])
+  })
+
+  test("a tool call running next to an open question does not report over it", async () => {
+    const h = await started()
+    await h.handle(created())
+    calls.length = 0
+    await h.handle(tool({ path: "greet.py" }))
+    await h.handle(ev("permission.replied", { sessionID: "root", requestID: "p", reply: "once" }))
+    assert.deepEqual(calls, [])
+  })
+
+  test("with two forms open, only the last answer reports working", async () => {
+    const h = await started()
+    await h.handle(created("frm_1"))
+    await h.handle(created("frm_2"))
+    calls.length = 0
+    await h.handle(replied("frm_1"))
+    assert.deepEqual(calls, [])
+    await h.handle(replied("frm_2"))
+    assert.deepEqual(calls, [["status", "set", "working"]])
+  })
+
+  test("a dismissed question stays blocked through turn end, until the next turn", async () => {
+    const h = await started()
+    await h.handle(created())
+    calls.length = 0
+    await h.handle(cancelled())
+    answers.status = "blocked"
+    await h.handle(ev("session.execution.interrupted", { sessionID: "root", reason: "user" }))
+    assert.deepEqual(calls, READS)
+    calls.length = 0
+    await h.handle(ev("session.execution.started", { sessionID: "root" }))
+    await h.handle(tool({ path: "greet.py" }))
+    assert.deepEqual(calls, [["status", "set", "working"], ["status", "set", "working"]])
+  })
+
+  test("any other dismissed form reports working: its turn goes on", async () => {
+    const h = await started()
+    await h.handle(created("frm_1", "root", "websearch.provider"))
+    calls.length = 0
+    await h.handle(cancelled())
+    assert.deepEqual(calls, [["status", "set", "working"]])
+  })
+
+  test("a form whose end was never seen does not outlive its turn", async () => {
+    const h = await started()
+    await h.handle(created())
+    await h.handle(ev("session.execution.interrupted", { sessionID: "root", reason: "user" }))
+    await h.handle(ev("session.execution.started", { sessionID: "root" }))
+    calls.length = 0
+    await h.handle(tool({ path: "greet.py" }))
+    assert.deepEqual(calls, [["status", "set", "working"]])
+  })
+
+  test("a subagent's form is ignored", async () => {
+    const h = await started()
+    await h.handle(created("frm_1", "child"))
+    assert.deepEqual(calls, [])
   })
 })
 
