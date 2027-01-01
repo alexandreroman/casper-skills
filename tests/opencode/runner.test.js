@@ -68,6 +68,20 @@ describe("serialRunner", () => {
     assert.deepEqual(fake.started, ["stuck", "next"])
   })
 
+  test("a call no longer wanted when its turn comes is dropped", async () => {
+    const fake = fakeSpawn()
+    const runner = serialRunner(fake.spawnCasper)
+    let wanted = true
+    runner.run(["a"])
+    runner.run(["b"], () => wanted)
+    runner.run(["c"], () => true)
+    await tick()
+    wanted = false
+    fake.children[0].emit("exit", 0)
+    await tick()
+    assert.deepEqual(fake.started, ["a", "c"])
+  })
+
   test("settled resolves once every call so far has finished", async () => {
     const fake = fakeSpawn()
     const runner = serialRunner(fake.spawnCasper)
@@ -79,6 +93,32 @@ describe("serialRunner", () => {
     fake.children[0].emit("exit", 0)
     await tick()
     assert.equal(done, true)
+  })
+})
+
+describe("the agent's own status", () => {
+  test("drops the `working` still queued for the calls running next to it", async () => {
+    // opencode 2.7.0: three reads and a `casper status set blocked` in one
+    // step. The reads' writes, one at a time, outlasted the agent's command.
+    process.env.CASPER_WORKSPACE_ID = "test-ws"
+    const fake = fakeSpawn()
+    plugin.__test.useRunner(serialRunner(fake.spawnCasper))
+    try {
+      const h = plugin.__test.createHandlers({ lookup: async () => false })
+      const tool = (input) =>
+        h.handle({ type: "session.tool.called", data: { sessionID: "root", input } })
+      await tool({ path: "a" })
+      await tool({ path: "b" })
+      await tool({ path: "c" })
+      await tool({ command: "casper status set blocked" })
+      for (let i = 0; i < 3; i++) { await tick(); fake.children[i]?.emit("exit", 0) }
+      assert.deepEqual(fake.started, ["status set working"])
+      await tool({ path: "d" })
+      await tick()
+      assert.deepEqual(fake.started, ["status set working", "status set working"])
+    } finally {
+      plugin.__test.setRunner(() => {})
+    }
   })
 })
 

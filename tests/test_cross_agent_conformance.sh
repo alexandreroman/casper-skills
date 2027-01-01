@@ -193,6 +193,57 @@ console.log(JSON.stringify(calls))
   echo "  py $py_notified"; echo "  js $js_notified"; exit 1; }
 echo "  ok: a permission after the agent's own notify only reports blocked, on both sides"
 
+# A question to the user: Claude Code's elicitation_dialog Notification,
+# opencode's form.created (its `question` tool opens a form).
+py_question="$(run_py_hook hooks/blocked.py '{"hook_event_name":"Notification","notification_type":"elicitation_dialog"}')"
+js_question="$(node --input-type=module -e '
+import plugin from "./.opencode/plugin/casper.js"
+process.env.CASPER_WORKSPACE_ID = "test-ws"
+const calls = []
+const h = plugin.__test.createHandlers({ lookup: async () => false })
+plugin.__test.setRunner((a) => calls.push(a))
+const ev = (type, data) => ({ type, data })
+await h.handle(ev("session.created", { sessionID: "root" }))
+calls.length = 0
+await h.handle(ev("form.created", { form: { id: "f", sessionID: "root", metadata: { kind: "question" } } }))
+console.log(JSON.stringify(calls))
+')"
+
+[ "$py_question" = "$js_question" ] || {
+  echo "FAIL: question mismatch (hooks/blocked.py vs opencode form.created)"
+  echo "  py $py_question"; echo "  js $js_question"; exit 1; }
+echo "  ok: a question reports the same pair, on both sides"
+
+# The one deliberate difference in tool activity. PreToolUse finishes before
+# its tool starts, so the hook can report `working` for a call that runs
+# `casper status set blocked`: the command writes over it. opencode's
+# session.tool.called arrives while the call already runs, so the same write
+# raced the command and could win, and the plugin makes none.
+tool_activity_js() {
+  node --input-type=module -e '
+import plugin from "./.opencode/plugin/casper.js"
+process.env.CASPER_WORKSPACE_ID = "test-ws"
+const calls = []
+const h = plugin.__test.createHandlers({ lookup: async () => false })
+plugin.__test.setRunner((a) => calls.push(a))
+const ev = (type, data) => ({ type, data })
+await h.handle(ev("session.created", { sessionID: "root" }))
+calls.length = 0
+await h.handle(ev("session.tool.called", { sessionID: "root", input: { command: process.argv[1] } }))
+console.log(JSON.stringify(calls))
+' "$1"
+}
+for command in "make test" "casper status set blocked"; do
+  py="$(run_py_hook hooks/pre-tool-use.sh "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$command\"}}")"
+  [ "$py" = "$(expected_for tool-activity)" ] || {
+    echo "FAIL: pre-tool-use.sh on '$command': got $py"; exit 1; }
+done
+[ "$(tool_activity_js "make test")" = "$(expected_for tool-activity)" ] || {
+  echo "FAIL: tool-activity mismatch (EVENT_ACTIONS vs opencode session.tool.called)"; exit 1; }
+[ "$(tool_activity_js "casper status set blocked")" = '[]' ] || {
+  echo "FAIL: opencode reports over the agent's own casper call"; exit 1; }
+echo "  ok: tool activity matches, except opencode stays silent on a casper call"
+
 # The user approves: the call runs and the turn is working again. The hooks
 # learn it from the approved tool's PostToolUse (hooks/lib/dialog.py), opencode
 # from permission.replied; both must say the same thing.
