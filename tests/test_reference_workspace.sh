@@ -57,4 +57,21 @@ echo "$section" | grep -q "casper status get --workspace" \
 grep -q 'Reporting workspaces: check first' "$DIR/skills/casper/references/handoff.md" \
   || fail "handoff.md must send its report through the check-first section"
 
+# Finished work ends on an offer to merge and close, never on a bare merge.
+# SKILL.md routes here.
+grep -q "^## Offering to merge and close: when the work is done\$" "$FILE" \
+  || fail "missing the merge-and-close offer section"
+section="$(sed -n '/^## Offering to merge and close/,/^## Closing (merging)/p' "$FILE")"
+echo "$section" | grep -q "git worktree remove" || fail "the offer must rule out a generic workflow's own worktree cleanup"
+echo "$section" | grep -q "git worktree list" || fail "the offer must say how to recognise the primary workspace"
+echo "$section" | grep -q "tests and checks pass" || fail "the offer must be ruled out on failing work"
+echo "$section" | grep -q "something to merge" || fail "the offer must be ruled out when nothing changed"
+echo "$section" | grep -q "blocked state" || fail "the offer must be reported as a blocked state"
+echo "$section" | grep -q "An offer is not a go-ahead" || fail "nothing may run before the user picks the offer"
+echo "$section" | grep -q "without asking again" || fail "picking the offer must count as the confirmation"
+# One procedure only: the section routes to the five steps, it has none.
+echo "$section" | grep -q "^git \|^### Step" && fail "the offer section must not restate the closing procedure"
+sed -n '/^### Step 5/,$p' "$FILE" | grep -q "before this command" \
+  || fail "step 5 must say to write the report before deleting one's own workspace"
+
 echo "PASS"

@@ -36,6 +36,15 @@ The other half of that is yours: clear the bar the moment the work is done,
 or the workspace stays "working" until the session ends. Nothing else knows
 that it is done.
 
+When the work in this workspace is finished, end by asking me whether to
+"merge and close the workspace" — a question, not a passing remark, so notify
+me and set `blocked` as above. It replaces any plain "merge into main", the
+one in a generic finishing workflow's menu included; other options can stay.
+Do nothing until I pick it, then follow the closing procedure in the skill's
+references/workspace.md rather than a bare merge or `git worktree remove`.
+Make no such offer in the primary workspace (the first line of `git worktree
+list`), on unfinished or failing work, or when nothing changed.
+
 Read the `casper` skill now, before your first `casper` command — load it as
 a skill if your harness has skills, otherwise just read the file:
 

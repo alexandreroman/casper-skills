@@ -29,6 +29,19 @@ class TestGuidance(unittest.TestCase):
         # session really is in a Casper terminal.
         self.assertIn("Read the `casper` skill", TEXT)
 
+    def test_offers_to_merge_and_close_when_the_work_is_done(self):
+        # An agent rarely opens references/workspace.md at the end of its
+        # work, so the offer has to be in the text every session sees, with
+        # its limits: an offer only, and never in the primary workspace.
+        text = " ".join(TEXT.split())
+        self.assertIn('"merge and close the workspace"', text)
+        # Codex once made it as a passing remark and ended the turn on `done`.
+        self.assertIn("a question, not a passing remark, so notify me and set `blocked`", text)
+        self.assertIn('replaces any plain "merge into main"', text)
+        self.assertIn("Do nothing until I pick it", text)
+        self.assertIn("references/workspace.md", text)
+        self.assertIn("no such offer in the primary workspace", text)
+
     def test_ends_with_newline(self):
         self.assertTrue(TEXT.endswith("\n"))
 
