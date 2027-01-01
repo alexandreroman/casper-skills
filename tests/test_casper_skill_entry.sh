@@ -61,6 +61,16 @@ echo "$rule" | grep -q "casper workspace list" || fail "the reporting rule must 
 echo "$rule" | grep -q "same" || fail "the reporting rule must ask for the check in the same turn"
 echo "$rule" | grep -q "history" || fail "the reporting rule must say unchecked launches are history"
 
+# At the end of the work the agent is in some generic finishing workflow, not
+# in this plugin's references: the offer has to be inline to replace the bare
+# merge that workflow suggests.
+grep -q "^## Offer to merge and close when the work is done\$" "$FILE" \
+  || fail "the merge-and-close offer must be inline, not only in references/workspace.md"
+rule="$(sed -n '/^## Offer to merge and close when the work is done$/,/^## /p' "$FILE")"
+echo "$rule" | grep -q "in place of any plain" || fail "the offer must replace a plain merge"
+echo "$rule" | grep -q "only an offer until the user picks it" || fail "the entry skill must say nothing happens before the user picks the offer"
+echo "$rule" | grep -q "references/workspace.md" || fail "the offer must route to references/workspace.md"
+
 # The guard rule, likewise: every command below it depends on it.
 grep -q "CASPER_WORKSPACE_ID" "$FILE" || fail "missing guard-rule mention in the body"
 grep -qi "never allowed to interrupt\|ignore it and carry on" "$FILE" || fail "missing the never-interrupt-the-task rule"

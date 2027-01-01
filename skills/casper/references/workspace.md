@@ -23,7 +23,8 @@ Four subcommands exist, and only four: `list`, `current`, `new`, `delete`.
   conclude a Casper operation is impossible from this workspace without
   checking that flag first.
 - `new` and `delete` both create or destroy a Git branch, and `delete` cannot
-  be undone. Neither is ever run except on an explicit request.
+  be undone. Neither is ever run except on an explicit request. The user
+  picking an offer you made is one; making the offer is not.
 
 ## Read-only: use anytime
 
@@ -339,6 +340,39 @@ unambiguous go-ahead). This matters most when there's any ambiguity about
 to delete a Space's primary workspace on its own: `"cannot delete the
 primary workspace"`.)
 
+## Offering to merge and close: when the work is done
+
+When you finish the work in a worktree workspace, don't stop at "done" and
+don't offer a bare merge: offer to **merge and close the workspace**. A merge
+alone leaves behind a workspace, a worktree and a branch nobody needs.
+
+This takes over the merge option of any generic "finish the branch" workflow
+you also follow. Where its menu says "merge locally into the base branch",
+offer "Merge and close the workspace" instead, and when the user picks it, run
+the closing procedure below rather than that workflow's own merge and cleanup:
+`git worktree remove` and `git branch -d` go behind Casper's back. Its other
+options (open a pull request, keep the branch as is) can stay.
+
+Offer it only when all of these hold:
+
+- **This is not the Space's primary workspace.** Compare `git rev-parse
+  --show-toplevel` with the first line of `git worktree list`: the same path
+  means the primary one. There is nothing to close there, and the CLI refuses
+  to delete it.
+- **The work is finished**, and its tests and checks pass.
+- **There is something to merge**: commits the origin branch lacks, or changes
+  still to commit. For uncommitted changes, name the commit in the offer
+  ("commit, merge and close the workspace"), so the choice covers it too.
+
+Name the workspace's branch and the origin branch in the offer, and say that
+the workspace, with its worktree and branch, is deleted after the merge. It
+ends your turn on a question, so it is a blocked state: notify and set
+`blocked` as for any other.
+
+**An offer is not a go-ahead.** Merge and delete nothing until the user picks
+it. Once they do, that choice is the explicit confirmation the procedure below
+needs: run its five steps, stop rules included, without asking again.
+
 ## Closing (merging) a workspace: explicit request only, destructive, and irreversible
 
 "Close this workspace" or "merge this workspace/worktree" means running
@@ -360,7 +394,8 @@ confirm which one they mean if it's unclear.
 request has already clearly confirmed it.** If the user has explicitly
 asked to close/merge a specific workspace (the target and the
 merge-not-discard intent are both unambiguous), that request *is* the
-confirmation: skip the extra prompt and go straight to steps 1-5.
+confirmation: skip the extra prompt and go straight to steps 1-5. So is
+picking "merge and close the workspace" when you offered it.
 
 Only ask with the `AskUserQuestion` tool when something is genuinely
 unclear — which workspace to close, or whether the user means merge
@@ -431,6 +466,10 @@ casper workspace delete --workspace <current-workspace-id-or-name>
 Run this from `<origin-path>` (or any workspace other than the one being
 closed) — deleting removes that worktree folder out from under the shell's
 CWD if run from inside it. Only run this after Step 4's merge succeeded.
+
+When the workspace being closed is your own, its terminals go with it, and
+your session with them. Write everything the user still needs to read (the
+merge commit, test results, leftovers) before this command, not after it.
 
 ## When a command fails
 

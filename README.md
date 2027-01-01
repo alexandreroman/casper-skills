@@ -138,6 +138,8 @@ loads when a request calls for it:
 - open or close the **diff view**, in full or for one file
 - open, list, or close extra **terminals**
 - list, create, delete, or close/merge **workspaces** and their Git worktrees
+- offer to **merge and close the workspace** once its work is done, instead of
+  a bare merge into the main branch — nothing is merged until you pick it
 - **hand this session off** to a fresh workspace, so another agent instance
   picks the work up with nothing lost
 - write a repository's **`.casper.json`**
